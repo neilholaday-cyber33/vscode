@@ -36,6 +36,8 @@ import { IAgentInstructions, IAgentSource, IChatPromptSlashCommand, ICustomAgent
 import { Delayer } from '../../../../../../base/common/async.js';
 import { Schemas } from '../../../../../../base/common/network.js';
 
+const CHAT_PARTICIPANT_PRIVATE_API = 'chatParticipantPrivate';
+
 /**
  * Provides prompt services.
  */
@@ -269,12 +271,23 @@ export class PromptsService extends Disposable implements IPromptsService {
 						}
 					}
 
+					// Only use metadata.source if the extension has access to chatParticipantPrivate API
+					let sourceLabel: string | undefined;
+					if (file.metadata?.source) {
+						if (providerEntry.extension.enabledApiProposals?.includes(CHAT_PARTICIPANT_PRIVATE_API)) {
+							sourceLabel = file.metadata.source;
+						} else {
+							this.logger.warn(`[listCustomAgentsFromProvider] Extension '${providerEntry.extension.identifier.value}' provided metadata.source but does not have access to chatParticipantPrivate API. The source property will be ignored.`);
+						}
+					}
+
 					result.push({
 						uri: file.uri,
 						storage: PromptsStorage.extension,
 						type,
 						extension: providerEntry.extension,
-						source: ExtensionAgentSourceType.provider
+						source: ExtensionAgentSourceType.provider,
+						sourceLabel
 					} satisfies IExtensionPromptPath);
 				}
 			} catch (e) {
