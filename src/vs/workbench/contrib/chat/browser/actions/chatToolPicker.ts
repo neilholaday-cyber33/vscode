@@ -24,6 +24,7 @@ import { IMcpRegistry } from '../../../mcp/common/mcpRegistryTypes.js';
 import { IMcpServer, IMcpService, IMcpWorkbenchService, McpConnectionState, McpServerCacheState, McpServerEditorTab } from '../../../mcp/common/mcpTypes.js';
 import { startServerAndWaitForLiveTools } from '../../../mcp/common/mcpTypesUtils.js';
 import { ChatContextKeys } from '../../common/actions/chatContextKeys.js';
+import { ILanguageModelChatMetadata } from '../../common/languageModels.js';
 import { ILanguageModelToolsService, IToolData, ToolDataSource, ToolSet } from '../../common/tools/languageModelToolsService.js';
 import { ConfigureToolSets } from '../tools/toolSetsContribution.js';
 
@@ -184,6 +185,8 @@ function createToolSetTreeItem(toolset: ToolSet, checked: boolean, editorService
  * @param placeHolder - Placeholder text shown in the picker
  * @param description - Optional description text shown in the picker
  * @param toolsEntries - Optional initial selection state for tools and toolsets
+ * @param modelId - Optional model ID to filter tools by supported models
+ * @param onUpdate - Optional callback fired when the selection changes
  * @param token - Optional cancellation token to close the picker when cancelled
  * @returns Promise resolving to the final selection map, or undefined if cancelled
  */
@@ -192,6 +195,7 @@ export async function showToolsPicker(
 	placeHolder: string,
 	description?: string,
 	getToolsEntries?: () => ReadonlyMap<ToolSet | IToolData, boolean>,
+	model?: ILanguageModelChatMetadata | undefined,
 	token?: CancellationToken
 ): Promise<ReadonlyMap<ToolSet | IToolData, boolean> | undefined> {
 
@@ -217,7 +221,7 @@ export async function showToolsPicker(
 		let toolsEntries = getToolsEntries ? new Map(getToolsEntries()) : undefined;
 		if (!toolsEntries) {
 			const defaultEntries = new Map();
-			for (const tool of toolsService.getTools()) {
+			for (const tool of toolsService.getTools(model)) {
 				if (tool.canBeReferencedInPrompt) {
 					defaultEntries.set(tool, false);
 				}
@@ -410,7 +414,8 @@ export async function showToolsPicker(
 				}
 			}
 		}
-		for (const tool of toolsService.getTools()) {
+		// getting potentially disabled tools is fine here because we filter `toolsEntries.has`
+		for (const tool of toolsService.getAllToolsIncludingDisabled()) {
 			if (!tool.canBeReferencedInPrompt || !toolsEntries.has(tool)) {
 				continue;
 			}

@@ -10,9 +10,9 @@ import { Disposable, IDisposable } from '../../../../../../base/common/lifecycle
 import { constObservable, IObservable } from '../../../../../../base/common/observable.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { IProgressStep } from '../../../../../../platform/progress/common/progress.js';
+import { ChatRequestToolReferenceEntry } from '../../../common/attachments/chatVariableEntries.js';
 import { IVariableReference } from '../../../common/chatModes.js';
 import { IChatToolInvocation } from '../../../common/chatService/chatService.js';
-import { ChatRequestToolReferenceEntry } from '../../../common/attachments/chatVariableEntries.js';
 import { CountTokensCallback, IBeginToolCallOptions, ILanguageModelToolsService, IToolAndToolSetEnablementMap, IToolData, IToolImpl, IToolInvocation, IToolResult, ToolDataSource, ToolSet } from '../../../common/tools/languageModelToolsService.js';
 
 export class MockLanguageModelToolsService implements ILanguageModelToolsService {
@@ -71,13 +71,19 @@ export class MockLanguageModelToolsService implements ILanguageModelToolsService
 		return [];
 	}
 
-	toolsObservable: IObservable<readonly IToolData[]> = constObservable([]);
+	getAllToolsIncludingDisabled(): Iterable<IToolData> {
+		return [];
+	}
 
 	getTool(id: string): IToolData | undefined {
 		return undefined;
 	}
 
-	getToolByName(name: string, includeDisabled?: boolean): IToolData | undefined {
+	observeTools(): IObservable<readonly IToolData[]> {
+		return constObservable([]);
+	}
+
+	getToolByName(name: string): IToolData | undefined {
 		return undefined;
 	}
 
