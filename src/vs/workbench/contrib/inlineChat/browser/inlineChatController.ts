@@ -433,29 +433,31 @@ export class InlineChatController implements IEditorContribution {
 		const session = this._inlineChatSessionService.createSession(this._editor);
 		const store = new DisposableStore();
 
-		// fallback to the default model of the selected vendor unless an explicit selection was made for the session
-		// or unless the user has chosen to persist their model choice
+		// Select the language model for this session:
+		// 1. If user chose to persist their model choice, respect that
+		// 2. Otherwise, try to use a preferred inline chat model (e.g., GLM 4.7)
+		// 3. Fall back to the vendor's default model for this location
 		const persistModelChoice = this._configurationService.getValue<boolean>(InlineChatConfigKeys.PersistModelChoice);
-		const currentModel = this._zone.value.widget.chatWidget.input.selectedLanguageModel;
-		const candidate = this._languageModelService.lookupLanguageModel('customoai/CustomOAI/fireworks/glm-4p7'); // 'customoai/CustomOAI/fireworks/glm-4p7'
-		const allids = this._languageModelService.getLanguageModelIds();
-		console.log('All loaded models:', allids, candidate);
 
+		if (!persistModelChoice && InlineChatController._selectVendorDefaultLanguageModel) {
+			// Check for preferred inline chat models first
+			const modelSelector = new InlineChatModelSelector(this._languageModelService);
+			const preferredModel = modelSelector.findPreferredModel();
 
-		// Check for preferred inline chat models in priority order
-		const modelSelector = new InlineChatModelSelector(this._languageModelService);
-		const preferredModel = modelSelector.findPreferredModel();
-
-		// First use persistedModel, then use preferred model if available, otherwise fall back to vendor default
-		if (!persistModelChoice && InlineChatController._selectVendorDefaultLanguageModel && preferredModel) {
-			this._zone.value.widget.chatWidget.input.setCurrentLanguageModel(preferredModel);
-		} else if (!persistModelChoice && InlineChatController._selectVendorDefaultLanguageModel && currentModel && !currentModel.metadata.isDefaultForLocation[session.chatModel.initialLocation]) {
-			const ids = await this._languageModelService.selectLanguageModels({ vendor: currentModel.metadata.vendor });
-			for (const identifier of ids) {
-				const candidate = this._languageModelService.lookupLanguageModel(identifier);
-				if (candidate?.isDefaultForLocation[session.chatModel.initialLocation]) {
-					this._zone.value.widget.chatWidget.input.setCurrentLanguageModel({ metadata: candidate, identifier });
-					break;
+			if (preferredModel) {
+				this._zone.value.widget.chatWidget.input.setCurrentLanguageModel(preferredModel);
+			} else {
+				// Fall back to vendor default for this location
+				const currentModel = this._zone.value.widget.chatWidget.input.selectedLanguageModel;
+				if (currentModel && !currentModel.metadata.isDefaultForLocation[session.chatModel.initialLocation]) {
+					const ids = await this._languageModelService.selectLanguageModels({ vendor: currentModel.metadata.vendor });
+					for (const identifier of ids) {
+						const metadata = this._languageModelService.lookupLanguageModel(identifier);
+						if (metadata?.isDefaultForLocation[session.chatModel.initialLocation]) {
+							this._zone.value.widget.chatWidget.input.setCurrentLanguageModel({ metadata, identifier });
+							break;
+						}
+					}
 				}
 			}
 		}

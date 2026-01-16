@@ -106,76 +106,6 @@ suite('InlineChatModelSelector', function () {
 		});
 	});
 
-	test('falls back to CustomOAI model when Cerebras not available', function () {
-		const customOaiModelId = `test-${PreferredInlineChatModels.CUSTOM_OAI_MODEL_ID_SUBSTRING}-model`;
-		const customOaiMetadata = createMockMetadata({
-			id: customOaiModelId,
-			vendor: PreferredInlineChatModels.CUSTOM_OAI_VENDOR,
-			family: 'fireworks',
-			isUserSelectable: true,
-		});
-
-		const mockService = new class extends mock<ILanguageModelsService>() {
-			override lookupLanguageModel(modelId: string): ILanguageModelChatMetadata | undefined {
-				if (modelId === customOaiModelId) {
-					return customOaiMetadata;
-				}
-				return undefined;
-			}
-			override getLanguageModelIds(): string[] {
-				return [customOaiModelId];
-			}
-		};
-
-		const selector = new InlineChatModelSelector(mockService);
-		const result = selector.findPreferredModel();
-
-		assert.deepStrictEqual(result, {
-			metadata: customOaiMetadata,
-			identifier: customOaiModelId,
-		});
-	});
-
-	test('prefers Cerebras over CustomOAI when both available', function () {
-		const cerebrasMetadata = createMockMetadata({
-			id: PreferredInlineChatModels.CEREBRAS_MODEL_ID,
-			vendor: PreferredInlineChatModels.CEREBRAS_VENDOR,
-			family: PreferredInlineChatModels.CEREBRAS_FAMILY,
-			isUserSelectable: true,
-		});
-
-		const customOaiModelId = `test-${PreferredInlineChatModels.CUSTOM_OAI_MODEL_ID_SUBSTRING}-model`;
-		const customOaiMetadata = createMockMetadata({
-			id: customOaiModelId,
-			vendor: PreferredInlineChatModels.CUSTOM_OAI_VENDOR,
-			family: 'fireworks',
-			isUserSelectable: true,
-		});
-
-		const mockService = new class extends mock<ILanguageModelsService>() {
-			override lookupLanguageModel(modelId: string): ILanguageModelChatMetadata | undefined {
-				if (modelId === PreferredInlineChatModels.CEREBRAS_MODEL_ID) {
-					return cerebrasMetadata;
-				}
-				if (modelId === customOaiModelId) {
-					return customOaiMetadata;
-				}
-				return undefined;
-			}
-			override getLanguageModelIds(): string[] {
-				return [PreferredInlineChatModels.CEREBRAS_MODEL_ID, customOaiModelId];
-			}
-		};
-
-		const selector = new InlineChatModelSelector(mockService);
-		const result = selector.findPreferredModel();
-
-		assert.deepStrictEqual(result, {
-			metadata: cerebrasMetadata,
-			identifier: PreferredInlineChatModels.CEREBRAS_MODEL_ID,
-		});
-	});
-
 	test('skips models that are not user selectable', function () {
 		const cerebrasMetadata = createMockMetadata({
 			id: PreferredInlineChatModels.CEREBRAS_MODEL_ID,
@@ -184,36 +114,22 @@ suite('InlineChatModelSelector', function () {
 			isUserSelectable: false,
 		});
 
-		const customOaiModelId = `test-${PreferredInlineChatModels.CUSTOM_OAI_MODEL_ID_SUBSTRING}-model`;
-		const customOaiMetadata = createMockMetadata({
-			id: customOaiModelId,
-			vendor: PreferredInlineChatModels.CUSTOM_OAI_VENDOR,
-			family: 'fireworks',
-			isUserSelectable: true,
-		});
-
 		const mockService = new class extends mock<ILanguageModelsService>() {
 			override lookupLanguageModel(modelId: string): ILanguageModelChatMetadata | undefined {
 				if (modelId === PreferredInlineChatModels.CEREBRAS_MODEL_ID) {
 					return cerebrasMetadata;
 				}
-				if (modelId === customOaiModelId) {
-					return customOaiMetadata;
-				}
 				return undefined;
 			}
 			override getLanguageModelIds(): string[] {
-				return [PreferredInlineChatModels.CEREBRAS_MODEL_ID, customOaiModelId];
+				return [PreferredInlineChatModels.CEREBRAS_MODEL_ID];
 			}
 		};
 
 		const selector = new InlineChatModelSelector(mockService);
 		const result = selector.findPreferredModel();
 
-		assert.deepStrictEqual(result, {
-			metadata: customOaiMetadata,
-			identifier: customOaiModelId,
-		});
+		assert.strictEqual(result, undefined);
 	});
 
 	test('returns undefined when all preferred models are not user selectable', function () {
@@ -268,29 +184,4 @@ suite('InlineChatModelSelector', function () {
 		assert.strictEqual(result, undefined);
 	});
 
-	test('CustomOAI match requires model ID substring', function () {
-		const customOaiWithoutSubstring = createMockMetadata({
-			id: 'customoai-other-model',
-			vendor: PreferredInlineChatModels.CUSTOM_OAI_VENDOR,
-			family: 'other',
-			isUserSelectable: true,
-		});
-
-		const mockService = new class extends mock<ILanguageModelsService>() {
-			override lookupLanguageModel(modelId: string): ILanguageModelChatMetadata | undefined {
-				if (modelId === 'customoai-other-model') {
-					return customOaiWithoutSubstring;
-				}
-				return undefined;
-			}
-			override getLanguageModelIds(): string[] {
-				return ['customoai-other-model'];
-			}
-		};
-
-		const selector = new InlineChatModelSelector(mockService);
-		const result = selector.findPreferredModel();
-
-		assert.strictEqual(result, undefined);
-	});
 });

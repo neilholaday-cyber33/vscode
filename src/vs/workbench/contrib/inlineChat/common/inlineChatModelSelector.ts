@@ -49,10 +49,6 @@ export const PreferredInlineChatModels = {
 	CEREBRAS_VENDOR: 'cerebras',
 	CEREBRAS_FAMILY: 'cerebras',
 
-	// CustomOAI Fireworks model configuration
-	CUSTOM_OAI_VENDOR: 'customoai',
-	CUSTOM_OAI_MODEL_ID_SUBSTRING: 'fireworksglm-4p7',
-
 } as const;
 
 /**
@@ -64,10 +60,6 @@ const PREFERRED_MODEL_CONFIGS: readonly IPreferredModelConfig[] = [
 		primaryModelId: PreferredInlineChatModels.CEREBRAS_MODEL_ID,
 		vendor: PreferredInlineChatModels.CEREBRAS_VENDOR,
 		family: PreferredInlineChatModels.CEREBRAS_FAMILY,
-	},
-	{
-		vendor: PreferredInlineChatModels.CUSTOM_OAI_VENDOR,
-		modelIdSubstring: PreferredInlineChatModels.CUSTOM_OAI_MODEL_ID_SUBSTRING,
 	},
 ];
 
