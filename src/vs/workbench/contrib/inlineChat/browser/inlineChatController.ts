@@ -51,6 +51,7 @@ import { INotebookEditorService } from '../../notebook/browser/services/notebook
 import { CellUri, ICellEditOperation } from '../../notebook/common/notebookCommon.js';
 import { INotebookService } from '../../notebook/common/notebookService.js';
 import { CTX_INLINE_CHAT_VISIBLE, InlineChatConfigKeys } from '../common/inlineChat.js';
+import { InlineChatModelSelector } from '../common/inlineChatModelSelector.js';
 import { IInlineChatSession2, IInlineChatSessionService } from './inlineChatSessionService.js';
 import { EditorBasedInlineChatWidget } from './inlineChatWidget.js';
 import { InlineChatZoneWidget } from './inlineChatZoneWidget.js';
@@ -435,9 +436,21 @@ export class InlineChatController implements IEditorContribution {
 		// fallback to the default model of the selected vendor unless an explicit selection was made for the session
 		// or unless the user has chosen to persist their model choice
 		const persistModelChoice = this._configurationService.getValue<boolean>(InlineChatConfigKeys.PersistModelChoice);
-		const model = this._zone.value.widget.chatWidget.input.selectedLanguageModel;
-		if (!persistModelChoice && InlineChatController._selectVendorDefaultLanguageModel && model && !model.metadata.isDefaultForLocation[session.chatModel.initialLocation]) {
-			const ids = await this._languageModelService.selectLanguageModels({ vendor: model.metadata.vendor });
+		const currentModel = this._zone.value.widget.chatWidget.input.selectedLanguageModel;
+		const candidate = this._languageModelService.lookupLanguageModel('customoai/CustomOAI/fireworks/glm-4p7'); // 'customoai/CustomOAI/fireworks/glm-4p7'
+		const allids = this._languageModelService.getLanguageModelIds();
+		console.log('All loaded models:', allids, candidate);
+
+
+		// Check for preferred inline chat models in priority order
+		const modelSelector = new InlineChatModelSelector(this._languageModelService);
+		const preferredModel = modelSelector.findPreferredModel();
+
+		// First use persistedModel, then use preferred model if available, otherwise fall back to vendor default
+		if (!persistModelChoice && InlineChatController._selectVendorDefaultLanguageModel && preferredModel) {
+			this._zone.value.widget.chatWidget.input.setCurrentLanguageModel(preferredModel);
+		} else if (!persistModelChoice && InlineChatController._selectVendorDefaultLanguageModel && currentModel && !currentModel.metadata.isDefaultForLocation[session.chatModel.initialLocation]) {
+			const ids = await this._languageModelService.selectLanguageModels({ vendor: currentModel.metadata.vendor });
 			for (const identifier of ids) {
 				const candidate = this._languageModelService.lookupLanguageModel(identifier);
 				if (candidate?.isDefaultForLocation[session.chatModel.initialLocation]) {
