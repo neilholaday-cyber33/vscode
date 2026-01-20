@@ -3,8 +3,9 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { $, clearNode, hide } from '../../../../../../base/browser/dom.js';
+import { $, addDisposableListener, clearNode, hide } from '../../../../../../base/browser/dom.js';
 import { alert } from '../../../../../../base/browser/ui/aria/aria.js';
+import { Button } from '../../../../../../base/browser/ui/button/button.js';
 import { IChatMarkdownContent, IChatThinkingPart, IChatToolInvocation, IChatToolInvocationSerialized } from '../../../common/chatService/chatService.js';
 import { IChatContentPartRenderContext, IChatContentPart } from './chatContentParts.js';
 import { IChatRendererContent } from '../../../common/model/chatViewModel.js';
@@ -117,6 +118,9 @@ export class ChatThinkingContentPart extends ChatCollapsibleContentPart implemen
 	private singleItemInfo: { element: HTMLElement; originalParent: HTMLElement; originalNextSibling: Node | null } | undefined;
 	private lazyItems: ILazyItem[] = [];
 	private hasExpandedOnce: boolean = false;
+	private isMouseOver: boolean = false;
+	private manualCollapseButton: Button | undefined;
+	private collapseButtonContainer: HTMLElement | undefined;
 
 	constructor(
 		content: IChatThinkingPart,
@@ -162,6 +166,14 @@ export class ChatThinkingContentPart extends ChatCollapsibleContentPart implemen
 		const node = this.domNode;
 		node.classList.add('chat-thinking-box');
 		node.tabIndex = 0;
+
+		// Track mouse hover state to prevent auto-collapse when user is reading
+		this._register(addDisposableListener(node, 'mouseenter', () => {
+			this.isMouseOver = true;
+		}));
+		this._register(addDisposableListener(node, 'mouseleave', () => {
+			this.isMouseOver = false;
+		}));
 
 		if (this.fixedScrollingMode) {
 			node.classList.add('chat-thinking-fixed-mode');
@@ -320,7 +332,46 @@ export class ChatThinkingContentPart extends ChatCollapsibleContentPart implemen
 	}
 
 	public collapseContent(): void {
+		// If user is reading (mouse is over the widget), show a collapse button instead of auto-collapsing
+		if (this.isMouseOver) {
+			this.showManualCollapseButton();
+			return;
+		}
 		this.setExpanded(false);
+	}
+
+	private showManualCollapseButton(): void {
+		if (this.manualCollapseButton || !this.wrapper || this._store.isDisposed) {
+			return;
+		}
+
+		// Create a container for the collapse button at the bottom
+		this.collapseButtonContainer = $('.chat-thinking-collapse-button-container');
+		this.manualCollapseButton = this._register(new Button(this.collapseButtonContainer, {
+			secondary: true,
+			supportIcons: true
+		}));
+		this.manualCollapseButton.label = localize('chat.thinking.collapse', 'Collapse');
+		this.manualCollapseButton.element.classList.add('chat-thinking-collapse-button');
+
+		this._register(this.manualCollapseButton.onDidClick(() => {
+			this.setExpanded(false);
+			this.hideManualCollapseButton();
+		}));
+
+		this.wrapper.appendChild(this.collapseButtonContainer);
+		this._onDidChangeHeight.fire();
+	}
+
+	private hideManualCollapseButton(): void {
+		if (this.collapseButtonContainer) {
+			this.collapseButtonContainer.remove();
+			this.collapseButtonContainer = undefined;
+		}
+		if (this.manualCollapseButton) {
+			this.manualCollapseButton.dispose();
+			this.manualCollapseButton = undefined;
+		}
 	}
 
 	public updateThinking(content: IChatThinkingPart): void {
@@ -711,6 +762,7 @@ export class ChatThinkingContentPart extends ChatCollapsibleContentPart implemen
 	}
 
 	override dispose(): void {
+		this.hideManualCollapseButton();
 		if (this.markdownResult) {
 			this.markdownResult.dispose();
 			this.markdownResult = undefined;
