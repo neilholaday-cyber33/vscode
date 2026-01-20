@@ -41,6 +41,7 @@ import { IConfigurationService } from '../../../../../../platform/configuration/
 import { mainWindow } from '../../../../../../base/browser/window.js';
 import { LayoutSettings } from '../../../../../services/layout/browser/layoutService.js';
 import { ChatConfiguration } from '../../../common/constants.js';
+import { IAgentsQuickChatService } from '../agentsQuickChatService.js';
 
 // Action triggered when clicking the main pill - change this to modify the primary action
 const ACTION_ID = 'workbench.action.quickchat.toggle';
@@ -91,6 +92,7 @@ export class AgentTitleBarStatusWidget extends BaseActionViewItem {
 		@IMenuService private readonly menuService: IMenuService,
 		@IContextKeyService private readonly contextKeyService: IContextKeyService,
 		@IStorageService private readonly storageService: IStorageService,
+		@IAgentsQuickChatService private readonly agentsQuickChatService: IAgentsQuickChatService,
 	) {
 		super(undefined, action, options);
 
@@ -729,10 +731,12 @@ export class AgentTitleBarStatusWidget extends BaseActionViewItem {
 	 * Handle pill click - opens the displayed session if showing progress, otherwise executes default action
 	 */
 	private _handlePillClick(): void {
+		console.log('[AgentsQuickChat] _handlePillClick called', { hasDisplayedSession: !!this._displayedSession });
 		if (this._displayedSession) {
 			this.instantiationService.invokeFunction(openSession, this._displayedSession);
 		} else {
-			this.commandService.executeCommand(ACTION_ID);
+			console.log('[AgentsQuickChat] Calling agentsQuickChatService.toggle()');
+			this.agentsQuickChatService.toggle();
 		}
 	}
 
