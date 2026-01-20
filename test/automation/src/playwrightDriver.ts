@@ -66,7 +66,7 @@ export class PlaywrightDriver {
 	constructor(
 		private readonly application: playwright.Browser | playwright.ElectronApplication,
 		private readonly context: playwright.BrowserContext,
-		private readonly page: playwright.Page,
+		private _currentPage: playwright.Page,
 		private readonly serverProcess: ChildProcess | undefined,
 		private readonly whenLoaded: Promise<unknown>,
 		private readonly options: LaunchOptions
@@ -77,8 +77,145 @@ export class PlaywrightDriver {
 		return this.context;
 	}
 
+	private get page(): playwright.Page {
+		return this._currentPage;
+	}
+
 	get currentPage(): playwright.Page {
-		return this.page;
+		return this._currentPage;
+	}
+
+	/**
+	 * Get all open windows/pages.
+	 * For Electron apps, returns all Electron windows.
+	 * For browser contexts, returns all pages.
+	 */
+	getAllWindows(): playwright.Page[] {
+		if ('windows' in this.application) {
+			return (this.application as playwright.ElectronApplication).windows();
+		}
+		return this.context.pages();
+	}
+
+	/**
+	 * Switch to a different window by index or URL pattern.
+	 * @param indexOrUrl - Window index (0-based) or a string to match against the URL
+	 * @returns The switched-to page, or undefined if not found
+	 */
+	switchToWindow(indexOrUrl: number | string): playwright.Page | undefined {
+		const windows = this.getAllWindows();
+		if (typeof indexOrUrl === 'number') {
+			if (indexOrUrl >= 0 && indexOrUrl < windows.length) {
+				this._currentPage = windows[indexOrUrl];
+				return this._currentPage;
+			}
+		} else {
+			const found = windows.find(w => w.url().includes(indexOrUrl));
+			if (found) {
+				this._currentPage = found;
+				return this._currentPage;
+			}
+		}
+		return undefined;
+	}
+
+	/**
+	 * Get information about all windows.
+	 */
+	getWindowsInfo(): { index: number; url: string; isCurrent: boolean }[] {
+		const windows = this.getAllWindows();
+		return windows.map((p, index) => ({
+			index,
+			url: p.url(),
+			isCurrent: p === this._currentPage
+		}));
+	}
+
+	/**
+	 * Take a screenshot of the current window.
+	 * @param fullPage - Whether to capture the full scrollable page
+	 * @returns Screenshot as a Buffer
+	 */
+	async screenshotBuffer(fullPage: boolean = false): Promise<Buffer> {
+		return await this.page.screenshot({
+			type: 'png',
+			fullPage
+		});
+	}
+
+	/**
+	 * Get the accessibility snapshot of the current window.
+	 */
+	async getAccessibilitySnapshot(): Promise<playwright.Accessibility['snapshot'] extends () => Promise<infer T> ? T : never> {
+		return await this.page.accessibility.snapshot();
+	}
+
+	/**
+	 * Click on an element using CSS selector with options.
+	 */
+	async clickSelector(selector: string, options?: { button?: 'left' | 'right' | 'middle'; clickCount?: number }): Promise<void> {
+		await this.page.click(selector, {
+			button: options?.button ?? 'left',
+			clickCount: options?.clickCount ?? 1
+		});
+	}
+
+	/**
+	 * Type text into an element.
+	 * @param selector - CSS selector for the element
+	 * @param text - Text to type
+	 * @param slowly - Whether to type character by character (triggers key events)
+	 */
+	async typeText(selector: string, text: string, slowly: boolean = false): Promise<void> {
+		if (slowly) {
+			await this.page.type(selector, text, { delay: 50 });
+		} else {
+			await this.page.fill(selector, text);
+		}
+	}
+
+	/**
+	 * Evaluate a JavaScript expression in the current window.
+	 */
+	async evaluateExpression<T = unknown>(expression: string): Promise<T> {
+		return await this.page.evaluate(expression) as T;
+	}
+
+	/**
+	 * Get information about elements matching a selector.
+	 */
+	async getLocatorInfo(selector: string, action?: 'count' | 'textContent' | 'innerHTML' | 'boundingBox' | 'isVisible'): Promise<
+		number | string[] | { x: number; y: number; width: number; height: number } | null | boolean | { count: number; firstVisible: boolean }
+	> {
+		const locator = this.page.locator(selector);
+
+		switch (action) {
+			case 'count':
+				return await locator.count();
+			case 'textContent':
+				return await locator.allTextContents();
+			case 'innerHTML':
+				return await locator.allInnerTexts();
+			case 'boundingBox':
+				return await locator.first().boundingBox();
+			case 'isVisible':
+				return await locator.first().isVisible();
+			default:
+				return {
+					count: await locator.count(),
+					firstVisible: await locator.first().isVisible().catch(() => false)
+				};
+		}
+	}
+
+	/**
+	 * Wait for an element to reach a specific state.
+	 */
+	async waitForElement(selector: string, options?: { state?: 'attached' | 'detached' | 'visible' | 'hidden'; timeout?: number }): Promise<void> {
+		await this.page.waitForSelector(selector, {
+			state: options?.state ?? 'visible',
+			timeout: options?.timeout ?? 30000
+		});
 	}
 
 	async startTracing(name?: string): Promise<void> {
