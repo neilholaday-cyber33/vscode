@@ -36,7 +36,7 @@ export class DarwinUpdateService extends AbstractUpdateService implements IRelau
 		@ILogService logService: ILogService,
 		@IProductService productService: IProductService
 	) {
-		super(lifecycleMainService, configurationService, environmentMainService, requestService, logService, productService);
+		super(lifecycleMainService, configurationService, environmentMainService, requestService, logService, productService, true);
 
 		lifecycleMainService.setRelaunchHandler(this);
 	}
@@ -91,6 +91,20 @@ export class DarwinUpdateService extends AbstractUpdateService implements IRelau
 		return url;
 	}
 
+	override async checkForUpdates(explicit: boolean): Promise<void> {
+		this.logService.trace('update#checkForUpdates, state = ', this.state.type);
+
+		// Allow checking for updates when Idle OR when an update is already Ready.
+		// This enables "consecutive updates" - if a newer update is available while
+		// one is pending, we can fetch it and it will replace the pending one.
+		if (this.state.type !== StateType.Idle && this.state.type !== StateType.Ready) {
+			return;
+		}
+
+		this._explicit = explicit;
+		this.doCheckForUpdates(explicit);
+	}
+
 	protected doCheckForUpdates(explicit: boolean): void {
 		if (!this.url) {
 			return;
@@ -108,7 +122,7 @@ export class DarwinUpdateService extends AbstractUpdateService implements IRelau
 			return;
 		}
 
-		this.setState(State.Downloading);
+		this.setState(State.Downloading(this._explicit, this._overwrite));
 	}
 
 	private onUpdateDownloaded(update: IUpdate): void {
@@ -116,7 +130,8 @@ export class DarwinUpdateService extends AbstractUpdateService implements IRelau
 			return;
 		}
 
-		this.setState(State.Downloaded(update));
+		this.setState(State.Downloaded(update, this._explicit, this._overwrite));
+		this.logService.info(`Update downloaded: ${JSON.stringify(update)}`);
 
 		type UpdateDownloadedClassification = {
 			owner: 'joaomoreno';
@@ -125,7 +140,7 @@ export class DarwinUpdateService extends AbstractUpdateService implements IRelau
 		};
 		this.telemetryService.publicLog2<{ newVersion: String }, UpdateDownloadedClassification>('update:downloaded', { newVersion: update.version });
 
-		this.setState(State.Ready(update));
+		this.setState(State.Ready(update, this._explicit, this._overwrite));
 	}
 
 	private onUpdateNotAvailable(): void {
