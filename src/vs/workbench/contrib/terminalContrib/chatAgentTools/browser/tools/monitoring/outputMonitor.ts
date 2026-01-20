@@ -35,6 +35,12 @@ export interface IOutputMonitor extends Disposable {
 	readonly outputMonitorTelemetryCounters: IOutputMonitorTelemetryCounters;
 
 	readonly onDidFinishCommand: Event<void>;
+
+	/**
+	 * Converts the monitoring to background mode, stopping polling and setting the state to ConvertedToBackground.
+	 * This allows the command to continue running without blocking.
+	 */
+	convertToBackground(): void;
 }
 
 export interface IOutputMonitorTelemetryCounters {
@@ -105,6 +111,20 @@ export class OutputMonitor extends Disposable implements IOutputMonitor {
 		});
 	}
 
+	public convertToBackground(): void {
+		// Set state to ConvertedToBackground, which will stop the polling loop
+		if (this._state === OutputMonitorState.PollingForIdle || this._state === OutputMonitorState.Timeout) {
+			this._state = OutputMonitorState.ConvertedToBackground;
+			// Hide any active prompt
+			try {
+				this._promptPart?.hide();
+			} catch {
+				// Ignore errors when hiding prompt
+			}
+			this._promptPart = undefined;
+		}
+	}
+
 	private async _startMonitoring(
 		command: string,
 		invocationContext: IToolInvocationContext | undefined,
@@ -137,6 +157,7 @@ export class OutputMonitor extends Disposable implements IOutputMonitor {
 						}
 					}
 					case OutputMonitorState.Cancelled:
+					case OutputMonitorState.ConvertedToBackground:
 						break;
 					case OutputMonitorState.Idle: {
 						const idleResult = await this._handleIdleState(token);
@@ -151,7 +172,7 @@ export class OutputMonitor extends Disposable implements IOutputMonitor {
 						break;
 					}
 				}
-				if (this._state === OutputMonitorState.Idle || this._state === OutputMonitorState.Cancelled || this._state === OutputMonitorState.Timeout) {
+				if (this._state === OutputMonitorState.Idle || this._state === OutputMonitorState.Cancelled || this._state === OutputMonitorState.Timeout || this._state === OutputMonitorState.ConvertedToBackground) {
 					break;
 				}
 			}

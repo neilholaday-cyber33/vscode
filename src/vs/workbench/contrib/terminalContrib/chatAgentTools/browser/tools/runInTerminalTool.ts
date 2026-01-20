@@ -10,7 +10,7 @@ import { Codicon } from '../../../../../../base/common/codicons.js';
 import { CancellationError } from '../../../../../../base/common/errors.js';
 import { Event } from '../../../../../../base/common/event.js';
 import { MarkdownString, type IMarkdownString } from '../../../../../../base/common/htmlContent.js';
-import { Disposable, DisposableStore } from '../../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { ResourceMap } from '../../../../../../base/common/map.js';
 import { basename, posix, win32 } from '../../../../../../base/common/path.js';
 import { OperatingSystem, OS } from '../../../../../../base/common/platform.js';
@@ -294,12 +294,32 @@ export class RunInTerminalTool extends Disposable implements IToolImpl {
 	protected readonly _osBackend: Promise<OperatingSystem>;
 
 	private static readonly _backgroundExecutions = new Map<string, BackgroundTerminalExecution>();
+	private static readonly _activeOutputMonitors = new Map<string, OutputMonitor>();
+	private static readonly _executionCancellations = new Map<string, CancellationTokenSource>();
+	private static readonly _convertToBackgroundRequested = new Set<string>();
+
 	public static getBackgroundOutput(id: string): string {
 		const backgroundExecution = RunInTerminalTool._backgroundExecutions.get(id);
 		if (!backgroundExecution) {
 			throw new Error('Invalid terminal ID');
 		}
 		return backgroundExecution.getOutput();
+	}
+
+	public static convertToBackground(terminalToolSessionId: string): void {
+		// Mark that conversion was requested
+		RunInTerminalTool._convertToBackgroundRequested.add(terminalToolSessionId);
+
+		const outputMonitor = RunInTerminalTool._activeOutputMonitors.get(terminalToolSessionId);
+		if (outputMonitor) {
+			outputMonitor.convertToBackground();
+		}
+
+		// Cancel the execution to trigger the conversion flow
+		const cancellation = RunInTerminalTool._executionCancellations.get(terminalToolSessionId);
+		if (cancellation) {
+			cancellation.cancel();
+		}
 	}
 
 	constructor(
@@ -685,6 +705,15 @@ export class RunInTerminalTool extends Disposable implements IToolImpl {
 				RunInTerminalTool._backgroundExecutions.set(termId, execution);
 
 				outputMonitor = store.add(this._instantiationService.createInstance(OutputMonitor, execution, undefined, invocation.context!, token, command));
+
+				// Register the OutputMonitor so UI can access it
+				if (terminalToolSessionId) {
+					RunInTerminalTool._activeOutputMonitors.set(terminalToolSessionId, outputMonitor);
+					store.add(toDisposable(() => {
+						RunInTerminalTool._activeOutputMonitors.delete(terminalToolSessionId);
+					}));
+				}
+
 				await Event.toPromise(outputMonitor.onDidFinishCommand);
 				const pollingResult = outputMonitor.pollingResult;
 
@@ -704,7 +733,11 @@ export class RunInTerminalTool extends Disposable implements IToolImpl {
 							? `Note: The tool simplified the command to \`${command}\`, and that command is now running in terminal with ID=${termId}`
 							: `Command is running in terminal with ID=${termId}`
 				);
-				if (pollingResult && pollingResult.modelOutputEvalResponse) {
+
+				// Check if user chose to continue in background
+				if (pollingResult && pollingResult.state === OutputMonitorState.ConvertedToBackground) {
+					resultText += `\n\nThe command will continue running in the background. You can check its output later using the terminal with ID=${termId}.`;
+				} else if (pollingResult && pollingResult.modelOutputEvalResponse) {
 					resultText += `\n\ The command became idle with output:\n${pollingResult.modelOutputEvalResponse}`;
 				} else if (pollingResult) {
 					resultText += `\n\ The command is still running, with output:\n${pollingResult.output}`;
@@ -766,6 +799,14 @@ export class RunInTerminalTool extends Disposable implements IToolImpl {
 			let timeoutPromise: CancelablePromise<void> | undefined;
 			const executeCancellation = store.add(new CancellationTokenSource(token));
 
+			// Register the cancellation token source so UI can cancel it for conversion to background
+			if (terminalToolSessionId) {
+				RunInTerminalTool._executionCancellations.set(terminalToolSessionId, executeCancellation);
+				store.add(toDisposable(() => {
+					RunInTerminalTool._executionCancellations.delete(terminalToolSessionId);
+				}));
+			}
+
 			// Set up timeout if provided and the setting is enabled
 			if (args.timeout !== undefined && args.timeout > 0) {
 				const shouldEnforceTimeout = this._configurationService.getValue(TerminalChatAgentToolsSettingId.EnforceTimeoutFromModel) === true;
@@ -789,6 +830,14 @@ export class RunInTerminalTool extends Disposable implements IToolImpl {
 				store.add(strategy.onDidCreateStartMarker(startMarker => {
 					if (!outputMonitor) {
 						outputMonitor = store.add(this._instantiationService.createInstance(OutputMonitor, { instance: toolTerminal.instance, sessionId: invocation.context?.sessionId, getOutput: (marker?: IXtermMarker) => getOutput(toolTerminal.instance, marker ?? startMarker) }, undefined, invocation.context, token, command));
+
+						// Register the OutputMonitor so UI can access it for foreground terminals too
+						if (terminalToolSessionId) {
+							RunInTerminalTool._activeOutputMonitors.set(terminalToolSessionId, outputMonitor);
+							store.add(toDisposable(() => {
+								RunInTerminalTool._activeOutputMonitors.delete(terminalToolSessionId);
+							}));
+						}
 					}
 				}));
 				const executeResult = await strategy.execute(command, executeCancellation.token, commandId);
@@ -844,6 +893,67 @@ export class RunInTerminalTool extends Disposable implements IToolImpl {
 					terminalResult = resultArr.join('\n\n');
 				}
 			} catch (e) {
+				// Check if this was a conversion to background request
+				const wasConvertedToBackground = terminalToolSessionId && RunInTerminalTool._convertToBackgroundRequested.has(terminalToolSessionId);
+
+				if (wasConvertedToBackground && e instanceof CancellationError) {
+					// Clean up the conversion request flag
+					RunInTerminalTool._convertToBackgroundRequested.delete(terminalToolSessionId!);
+
+					this._logService.debug(`RunInTerminalTool: Converting foreground execution to background for termId=${termId}`);
+
+					// Create a BackgroundTerminalExecution and register it
+					const execution = new BackgroundTerminalExecution(toolTerminal.instance, xterm, command, chatSessionId, commandId);
+					RunInTerminalTool._backgroundExecutions.set(termId, execution);
+
+					// Update the terminal association to mark it as background
+					await this._associateProcessIdWithSession(toolTerminal.instance, chatSessionResource, termId, toolTerminal.shellIntegrationQuality, true);
+
+					// Don't dispose the terminal - let it continue running
+					error = 'convertedToBackground';
+
+					// Return immediately with a message that it's now running in background
+					const resultText = `Command is now running in the background with terminal ID=${termId}. You can check its output later using the terminal.`;
+
+					// Update telemetry
+					const timingExecuteMs = Date.now() - timingStart;
+					this._telemetry.logInvoke(toolTerminal.instance, {
+						terminalToolSessionId: toolSpecificData.terminalToolSessionId,
+						didUserEditCommand,
+						didToolEditCommand,
+						isBackground: true, // Now it's background
+						shellIntegrationQuality: toolTerminal.shellIntegrationQuality,
+						error,
+						isNewSession,
+						outputLineCount: 0,
+						exitCode: undefined,
+						timingExecuteMs,
+						timingConnectMs,
+						inputUserChars,
+						inputUserSigint,
+						terminalExecutionIdleBeforeTimeout: undefined,
+						pollDurationMs: undefined,
+						inputToolManualAcceptCount: outputMonitor?.outputMonitorTelemetryCounters?.inputToolManualAcceptCount,
+						inputToolManualRejectCount: outputMonitor?.outputMonitorTelemetryCounters?.inputToolManualRejectCount,
+						inputToolManualChars: outputMonitor?.outputMonitorTelemetryCounters?.inputToolManualChars,
+						inputToolAutoAcceptCount: outputMonitor?.outputMonitorTelemetryCounters?.inputToolAutoAcceptCount,
+						inputToolAutoChars: outputMonitor?.outputMonitorTelemetryCounters?.inputToolAutoChars,
+						inputToolManualShownCount: outputMonitor?.outputMonitorTelemetryCounters?.inputToolManualShownCount,
+						inputToolFreeFormInputCount: outputMonitor?.outputMonitorTelemetryCounters?.inputToolFreeFormInputCount,
+						inputToolFreeFormInputShownCount: outputMonitor?.outputMonitorTelemetryCounters?.inputToolFreeFormInputShownCount
+					});
+
+					return {
+						toolMetadata: {
+							exitCode: undefined
+						},
+						content: [{
+							kind: 'text',
+							value: resultText,
+						}],
+					};
+				}
+
 				// Handle timeout case - get output collected so far and return it
 				if (didTimeout && e instanceof CancellationError) {
 					this._logService.debug(`RunInTerminalTool: Timeout reached, returning output collected so far`);
